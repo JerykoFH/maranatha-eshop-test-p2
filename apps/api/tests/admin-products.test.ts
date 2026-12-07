@@ -13,6 +13,7 @@ mock.module("@aws-sdk/s3-presigned-post", () => ({
   }),
 }));
 
+import type { RowDataPacket } from "mysql2/promise";
 import { setupTestDb, getTestPool, teardownTestDb, resetToSeed } from "./setup";
 import { buildApp } from "../src/app";
 import { adminToken, ADMIN_COOKIE } from "../src/lib/auth";
@@ -154,7 +155,7 @@ describe("admin products CRUD", () => {
       body: JSON.stringify({ isActive: false }),
     });
     expect(resArchive.status).toBe(200);
-    const [[row]] = await pool.query<[{ price: number; stock: number; is_active: number }[]]>(
+    const [[row]] = await pool.query<(RowDataPacket & { price: number; stock: number; is_active: number })[]>(
       "SELECT price, stock, is_active FROM products WHERE id = ?",
       [id]
     );

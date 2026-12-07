@@ -1,10 +1,14 @@
-import type { Handle } from '@sveltejs/kit';
-
 // Reverse proxy /api/* ke API internal (dev: vite proxy; prod: di sini).
 // Cookie diteruskan utuh, termasuk httpOnly (admin/member session).
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL ?? 'http://localhost:8787';
 
-export const handle: Handle = async ({ event, resolve }) => {
+export const handle = async ({
+	event,
+	resolve
+}: {
+	event: { url: URL; request: Request };
+	resolve: (event: unknown) => Promise<Response>;
+}) => {
 	if (event.url.pathname.startsWith('/api/')) {
 		const headers = new Headers(event.request.headers);
 		headers.delete('host');
