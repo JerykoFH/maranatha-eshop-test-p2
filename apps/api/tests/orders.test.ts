@@ -197,4 +197,74 @@ describe("POST /api/orders", () => {
     const res = await app.request("/api/orders/ORD-UNKNOWNX");
     expect(res.status).toBe(404);
   });
+
+  test("guest order -> member_id null in DB & createdAt ISO string, paidAt null", async () => {
+    const app = buildApp({ pool, env });
+    const products = await getProducts();
+    const res = await app.request("/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...validCustomer,
+        items: [{ productId: products[0]!.id, qty: 1 }],
+      }),
+    });
+    expect(res.status).toBe(201);
+    const { code } = (await res.json()) as { code: string };
+
+    const [rows] = await pool.query<{ member_id: number | null }[]>(
+      "SELECT member_id FROM orders WHERE code = ?",
+      [code]
+    );
+    expect(rows[0]!.member_id).toBeNull();
+
+    const lookup = await app.request(`/api/orders/${code}`);
+    expect(lookup.status).toBe(200);
+    const order = (await lookup.json()) as { createdAt: string; paidAt: string | null };
+    expect(new Date(order.createdAt).toISOString()).toBe(order.createdAt);
+    expect(order.paidAt).toBeNull();
+  });
+
+  test("edge: qty 99 diterima (jika stok cukup), qty 100 & productId <= 0 ditolak VALIDATION", async () => {
+    const app = buildApp({ pool, env });
+    const products = await getProducts();
+    const p = products[0]!;
+    await pool.query("UPDATE products SET stock = 120 WHERE id = ?", [p.id]);
+
+    const res99 = await app.request("/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...validCustomer,
+        items: [{ productId: p.id, qty: 99 }],
+      }),
+    });
+    expect(res99.status).toBe(201);
+
+    const res100 = await app.request("/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...validCustomer,
+        items: [{ productId: p.id, qty: 100 }],
+      }),
+    });
+    expect(res100.status).toBe(400);
+    expect(((await res100.json()) as { error: string }).error).toBe("VALIDATION");
+
+    for (const badId of [0, -1]) {
+      const resBad = await app.request("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...validCustomer,
+          items: [{ productId: badId, qty: 1 }],
+        }),
+      });
+      expect(resBad.status).toBe(400);
+      expect(((await resBad.json()) as { error: string }).error).toBe("VALIDATION");
+    }
+
+    await pool.query("UPDATE products SET stock = ? WHERE id = ?", [p.stock, p.id]);
+  });
 });

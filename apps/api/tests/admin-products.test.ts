@@ -1,8 +1,23 @@
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { setupTestDb, getTestPool, teardownTestDb } from "./setup";
+import { describe, test, expect, beforeAll, afterAll, mock } from "bun:test";
+
+mock.module("@aws-sdk/client-s3", () => ({
+  S3Client: class S3Client {},
+}));
+mock.module("@aws-sdk/s3-presigned-post", () => ({
+  createPresignedPost: async (_client: unknown, opts: { Key: string; Conditions?: unknown[] }) => ({
+    url: "http://localhost:9000/maranatha",
+    fields: {
+      key: opts.Key,
+      Policy: Buffer.from(JSON.stringify({ conditions: opts.Conditions ?? [] })).toString("base64"),
+    },
+  }),
+}));
+
+import { setupTestDb, getTestPool, teardownTestDb, resetToSeed } from "./setup";
 import { buildApp } from "../src/app";
 import { adminToken, ADMIN_COOKIE } from "../src/lib/auth";
-import { createS3Presigner, type UploadPresigner } from "../src/lib/s3";
+import type { UploadPresigner } from "../src/lib/s3";
+const { createS3Presigner } = await import("../src/lib/s3");
 import type { Env } from "../src/env";
 
 let pool: ReturnType<typeof getTestPool>;
@@ -13,6 +28,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await resetToSeed();
   await teardownTestDb();
 });
 
@@ -120,9 +136,24 @@ describe("admin products CRUD", () => {
     const res = await app.request(`/api/admin/products/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json", cookie },
-      body: JSON.stringify({ price: 88000, stock: 3, isActive: false }),
+      body: JSON.stringify({ price: 88000, stock: 3 }),
     });
     expect(res.status).toBe(200);
+
+    const publicUpdated = (await (await app.request("/api/products")).json()) as {
+      items: { id: number; price: number; stock: number }[];
+    };
+    const updatedItem = publicUpdated.items.find((p) => p.id === id);
+    expect(updatedItem).toBeDefined();
+    expect(updatedItem!.price).toBe(88000);
+    expect(updatedItem!.stock).toBe(3);
+
+    const resArchive = await app.request(`/api/admin/products/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ isActive: false }),
+    });
+    expect(resArchive.status).toBe(200);
     const [[row]] = await pool.query<[{ price: number; stock: number; is_active: number }[]]>(
       "SELECT price, stock, is_active FROM products WHERE id = ?",
       [id]
